@@ -122,6 +122,10 @@ pub struct Cfg {
 /// asked here.
 pub fn config(id: PanelId, kind: Kind, cx: &App) -> Option<Cfg> {
     let s = cx.try_global::<Settings>()?;
+    // A panel cannot grow out of an island that is hidden (`dock_hide_left` / `dock_hide_right`): it opens as an ordinary pop-up instead.
+    if (kind == Kind::Left && s.dock_hide_left) || (kind == Kind::Right && s.dock_hide_right) {
+        return None;
+    }
     stays_for(id, kind, s.dock_start_grow, s.dock_own_start).map(|stays| Cfg { kind, stays })
 }
 
@@ -324,7 +328,10 @@ pub struct Prep {
 pub fn fits(cfg: Cfg, island_glass: Rect, panel: Rect, scale: f32, cx: &App) -> bool {
     let grown = grow::grown_rect(island_glass, panel);
     let margin = layout::px(rf_win::dock::panel::GAP, scale);
-    let kinds: Vec<Kind> = [Kind::Left, Kind::Middle, Kind::Right].into_iter().filter(|k| *k != cfg.kind).collect();
+    let kinds: Vec<Kind> = [Kind::Left, Kind::Middle, Kind::Right]
+        .into_iter()
+        .filter(|k| *k != cfg.kind && host::island_visible(*k, cx))
+        .collect();
     // (an island with no glass rectangle yet is an empty one, which is no island)
     let others: Vec<Rect> = kinds.iter().map(|k| host::visible_glass_rect(*k, cx).unwrap_or_default()).collect();
     match grow_panels::grown_if_clear(island_glass, panel, cfg_corner(cfg), &others, margin) {

@@ -438,12 +438,12 @@ impl MiddleIsland {
         self.last_foreground = foreground;
         // (the task list comes in Z order; the island's order must not follow the clicks)
         let groups = model::keep_order(&mut self.seen_order, groups);
-        let (pins_left, pins_main_only) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_pins_left, s.dock_pins_main_only));
+        let (pins_left, pins_main_only, hide_left) = cx.try_global::<Settings>().map_or((false, false, false), |s| (s.dock_pins_left && !s.dock_hide_left, s.dock_pins_main_only, s.dock_hide_left));
         // The left island's own launchers (apps dropped on it) are merged in front as pins of their own, so that each takes its
         // running windows by the pins' rules, and are then taken out again: running or not they stand on the left island and are not
-        // this island's. Not on another monitor's dock while the pins are the main dock's only (`dock_pins_main_only`): there their
-        // windows show as any running app's.
-        let own_n = if !self.mon.is_home() && pins_main_only { 0 } else { self.left_own.len() };
+        // this island's. Not on another monitor's dock while the pins are the main dock's only (`dock_pins_main_only`), and not while
+        // the left island itself is hidden (`dock_hide_left`): there their windows show as any running app's.
+        let own_n = if hide_left || (!self.mon.is_home() && pins_main_only) { 0 } else { self.left_own.len() };
         let (mut items, mut left) = if own_n == 0 {
             (model::merge(&self.pins, groups, foreground), Vec::new())
         } else {

@@ -169,7 +169,9 @@ fn width_without_logo(search: rf_win::dock::monitors::Search) -> f32 {
 /// a big dock size, many icons) the weather is the picture and the temperature, as before, and the icons keep their size.
 pub fn condition_line_fits(display_units: f32, right_units: f32, middle_units: f32, left_units_with_line: f32) -> bool {
     use rf_win::dock::layout::{MARGIN_SIDE, MIN_GAP};
-    let others = 2.0 * MARGIN_SIDE + 2.0 * MIN_GAP + right_units + left_units_with_line;
+    // When the right island is hidden (right_units <= 0), only the left-to-middle gap exists.
+    let gaps = if right_units > 0.0 { 2.0 } else { 1.0 };
+    let others = 2.0 * MARGIN_SIDE + gaps * MIN_GAP + right_units + left_units_with_line;
     display_units - others >= middle_units.max(MIN_MIDDLE_ROOM)
 }
 
@@ -735,6 +737,10 @@ mod tests {
         assert!(!condition_line_fits(edge - 0.5, right, fourteen, with));
         // a middle island narrower than the floor still gets the floor
         assert_eq!(condition_line_fits(edge, right, 10.0, with), condition_line_fits(edge, right, MIN_MIDDLE_ROOM, with));
+        // right island hidden: only one neighbour gap is budgeted
+        let edge_no_right = 2.0 * 12.0 + 8.0 + with + fourteen;
+        assert!(condition_line_fits(edge_no_right, 0.0, fourteen, with));
+        assert!(!condition_line_fits(edge_no_right - 0.5, 0.0, fourteen, with));
     }
 
     #[test]

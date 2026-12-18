@@ -105,13 +105,31 @@ pub fn hit(mon: u32, corner: Corner, x: i32, y: i32) -> bool {
     list().iter().any(|w| w.mon == mon && w.corner == corner && w.rect.contains(x, y))
 }
 
+/// The corner rectangles to maintain for `want`: bottom-left (`Corner::Start`) when `start` is true, bottom-right (`Corner::Desktop`)
+/// when `desktop` is true. Pure.
+pub fn targets(want: &[(u32, Rect, f32)], start: bool, desktop: bool) -> Vec<(u32, Corner, Rect)> {
+    let mut out = Vec::new();
+    for &(mon, rect, scale) in want {
+        if start {
+            out.push((mon, Corner::Start, zone(rect, scale, Corner::Start)));
+        }
+        if desktop {
+            out.push((mon, Corner::Desktop, zone(rect, scale, Corner::Desktop)));
+        }
+    }
+    out
+}
+
 /// The corner windows become exactly both corners of each `(monitor id, monitor rect, DPI scale)`. Cheap when nothing changed: a
 /// window that stays is not touched.
 pub fn sync(want: &[(u32, Rect, f32)]) {
-    let target: Vec<(u32, Corner, Rect)> = want
-        .iter()
-        .flat_map(|&(mon, rect, scale)| [Corner::Start, Corner::Desktop].map(|c| (mon, c, zone(rect, scale, c))))
-        .collect();
+    sync_sides(want, true, true);
+}
+
+/// [`sync`] with independent control over the bottom-left (`start`) and bottom-right (`desktop`) corners so a hidden side island
+/// (`dock_hide_left` / `dock_hide_right`) does not keep an invisible hit target in its corner.
+pub fn sync_sides(want: &[(u32, Rect, f32)], start: bool, desktop: bool) {
+    let target = targets(want, start, desktop);
     let have: Vec<Win> = list().clone();
     let gone: Vec<Win> = have.iter().filter(|w| !target.contains(&(w.mon, w.corner, w.rect))).copied().collect();
     let new: Vec<(u32, Corner, Rect)> = target.iter().filter(|t| !have.iter().any(|w| (w.mon, w.corner, w.rect) == **t)).copied().collect();
@@ -308,5 +326,22 @@ mod tests {
     #[test]
     fn with_no_window_no_point_is_a_corner() {
         assert!(!hit(7, Corner::Start, 0, 1079));
+    }
+
+    #[test]
+    fn corner_targets_follow_each_side_independently() {
+        let want = [(0, FULL_HD, 1.0)];
+        let both = targets(&want, true, true);
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().any(|&(_, c, _)| c == Corner::Start));
+        assert!(both.iter().any(|&(_, c, _)| c == Corner::Desktop));
+
+        let right_only = targets(&want, false, true);
+        assert_eq!(right_only, vec![(0, Corner::Desktop, zone(FULL_HD, 1.0, Corner::Desktop))]);
+
+        let left_only = targets(&want, true, false);
+        assert_eq!(left_only, vec![(0, Corner::Start, zone(FULL_HD, 1.0, Corner::Start))]);
+
+        assert!(targets(&want, false, false).is_empty());
     }
 }

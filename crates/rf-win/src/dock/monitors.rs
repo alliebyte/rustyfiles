@@ -248,19 +248,23 @@ pub fn content(primary: bool, w: &Wants) -> Content {
     if primary {
         return Content::HOME;
     }
-    let others = 2.0 * MARGIN_SIDE + 2.0 * MIN_GAP;
-    // The order of giving way is the field, then the bell, then the middle island: the middle island is not asked to squeeze while
-    // either of the others can still give room, so it is measured at its full width.
+    // Only count neighbour gaps for side islands that are actually present (width > 0); a hidden side island frees both its own width
+    // and its neighbour gap so the remaining side island keeps its full content on narrow monitors.
     let need_middle = w.middle;
-    let fits = |left: f32, right: f32| w.area - others - left - right >= need_middle;
+    let fits = |left: f32, right: f32| {
+        let gaps = f32::from(u8::from(left > 0.0) + u8::from(right > 0.0));
+        let others = 2.0 * MARGIN_SIDE + gaps * MIN_GAP;
+        w.area - others - left - right >= need_middle
+    };
     if fits(w.left_field, w.right_with_bell) {
         return Content { primary: false, search: Search::Field, bell: true };
     }
-    if fits(w.left_button, w.right_with_bell) {
+    if w.left_field > 0.0 && fits(w.left_button, w.right_with_bell) {
         return Content { primary: false, search: Search::Button, bell: true };
     }
     // the bell goes (the clock stays: it is the island)
-    Content { primary: false, search: Search::Button, bell: false }
+    let search = if w.left_field > 0.0 { Search::Button } else { Search::Field };
+    Content { primary: false, search, bell: w.right_with_bell <= 0.0 }
 }
 
 // ---------------------------------------------------------------- which apps where
@@ -515,6 +519,23 @@ mod tests {
         assert_eq!(content(false, &wants(buttoned - 1.0)), Content { primary: false, search: Search::Button, bell: false }, "one more unit short: the bell goes");
         // and after that nothing else is taken away: the middle island squeezes (layout::islands)
         assert_eq!(content(false, &wants(100.0)), Content { primary: false, search: Search::Button, bell: false });
+    }
+
+    #[test]
+    fn hiding_one_side_on_a_narrow_secondary_monitor_keeps_the_other_sides_content() {
+        let base = wants(0.0);
+        // Right island hidden: only one neighbour gap and no right island width, so the search field stays a field on a narrower screen
+        let one_gap = 2.0 * MARGIN_SIDE + MIN_GAP;
+        let area_no_right = one_gap + base.left_field + base.middle;
+        let no_right = Wants { area: area_no_right, right_with_bell: 0.0, ..base };
+        assert_eq!(content(false, &no_right), Content { primary: false, search: Search::Field, bell: true });
+        assert_eq!(content(false, &Wants { area: area_no_right - 1.0, ..no_right }), Content { primary: false, search: Search::Button, bell: true });
+
+        // Left island hidden: only one neighbour gap and no left island width, so the bell stays on a narrower screen
+        let area_no_left = one_gap + base.right_with_bell + base.middle;
+        let no_left = Wants { area: area_no_left, left_field: 0.0, left_button: 0.0, ..base };
+        assert_eq!(content(false, &no_left), Content { primary: false, search: Search::Field, bell: true });
+        assert_eq!(content(false, &Wants { area: area_no_left - 1.0, ..no_left }), Content { primary: false, search: Search::Field, bell: false });
     }
 
     #[test]

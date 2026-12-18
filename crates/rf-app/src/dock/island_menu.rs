@@ -407,6 +407,9 @@ pub fn open(req: MenuRequest, cx: &mut App) {
 
 /// What the menu is placed from: the island's monitor's scale and work area and the island's glass.
 fn basis_of(mon: MonId, kind: host::Kind, cx: &App) -> Option<(f32, Rect, i32)> {
+    if !host::island_visible(kind, cx) {
+        return None;
+    }
     let (scale, work) = host::monitor_work(cx)?;
     let glass = host::current_glass_rect_on(mon, kind, cx)?;
     Some((scale, work, if host::vertical(cx) { glass.left } else { glass.top }))

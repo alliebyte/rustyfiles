@@ -1143,6 +1143,9 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::hover_preview::window_ids(cx));
     mine.extend(super::tray_tip::window_ids(cx));
     mine.extend(super::lang_hint::window_ids(cx));
+    // Hidden side islands (`dock_hide_left` / `dock_hide_right`) stay alive as invisible GPUI windows; closing the last enabled island
+    // must still shut the dock host down instead of leaving invisible windows running.
+    mine.extend(host::hidden_island_window_ids(cx));
     let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
     crate::shell::cover::only_these_left(&open, &mine, &crate::shell::cover::window_ids(cx))
 }

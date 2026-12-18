@@ -1945,6 +1945,10 @@ pub struct Settings {
     /// The space between Start and the apps while they are centred together, logical px (`layout::LEFT_CENTRE_SPACE`, 48, unless
     /// chosen). Issue 971: the default room for the icons to grow looked like too big a gap with the magnification off.
     pub dock_left_centre_space: u8,
+    /// Hide the left island (Start, search, and weather) on all monitors (off by default; issues 3238, 3385).
+    pub dock_hide_left: bool,
+    /// Hide the right island (system tray, status, clock, notifications, and Show desktop) on all monitors (off by default; issue 3385).
+    pub dock_hide_right: bool,
     /// Legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dock_hide_places: bool,
@@ -2574,6 +2578,8 @@ impl Default for Settings {
             dock_apps_left: false,
             dock_left_centre: false,
             dock_left_centre_space: rf_win::dock::layout::LEFT_CENTRE_SPACE as u8,
+            dock_hide_left: false,
+            dock_hide_right: false,
             dock_hide_places: false,
             dock_hide_recycle_bin: false,
             dock_hide_downloads: false,
@@ -4445,6 +4451,21 @@ dock_own_notifications = 3
         assert!(!Settings::parse_lenient("dock_weather_location = \"yes\"\n").unwrap().dock_weather_location, "a wrong value falls back to off");
         // and no coordinates are ever part of the settings file
         assert!(!text.to_lowercase().contains("latitude") && !text.to_lowercase().contains("longitude"));
+    }
+
+    /// Hiding the left or right dock island is off by default and for older settings files; each toggle round-trips independently.
+    #[test]
+    fn hiding_side_islands_is_off_by_default_and_independent() {
+        let d = Settings::default();
+        assert!(!d.dock_hide_left && !d.dock_hide_right);
+        let old = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!old.dock_hide_left && !old.dock_hide_right);
+        let left_only = Settings { dock_hide_left: true, ..Default::default() };
+        let parsed_left = Settings::parse_lenient(&toml::to_string_pretty(&left_only).unwrap()).unwrap();
+        assert!(parsed_left.dock_hide_left && !parsed_left.dock_hide_right);
+        let right_only = Settings { dock_hide_right: true, ..Default::default() };
+        let parsed_right = Settings::parse_lenient(&toml::to_string_pretty(&right_only).unwrap()).unwrap();
+        assert!(!parsed_right.dock_hide_left && parsed_right.dock_hide_right);
     }
 
     /// The shadow under the icons is off by default and for a file from before it; a wrong value costs nothing.

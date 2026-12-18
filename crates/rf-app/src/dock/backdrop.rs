@@ -64,6 +64,9 @@ pub struct IslandGlass {
     /// The dock's "solid background" (`look::plain`): no glass at all, the island paints its own opaque fill. Apart from `hidden`, which
     /// the magnification switches on and off.
     plain: bool,
+    /// The island itself is hidden by a user setting (`dock_hide_left` / `dock_hide_right`): release the glass engine while hidden so no
+    /// GPU swapchain or capture exclusion is kept for an invisible window.
+    disabled: bool,
     /// When dock opacity is explicitly set to 0%, suppress the glass shape so the island is completely clear.
     opacity_zero: bool,
     /// Handed off to the unified maximised-dock glass bar (`band_backdrop.rs`): the island draws neither glass nor fallback fill while
@@ -90,7 +93,7 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), opacity_zero: super::look::opacity() == Some(0), merged: false, effects: GlassEffects::default(), backdrop_dark: None }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), disabled: false, opacity_zero: super::look::opacity() == Some(0), merged: false, effects: GlassEffects::default(), backdrop_dark: None }
     }
 
     /// Puts the glass away (`true`) or back: the engine is told at once, and only when something differs. The remembered shape is
@@ -116,11 +119,26 @@ impl IslandGlass {
         // recordings and screenshots although it draws no glass.
         if plain {
             self.release();
-        } else if self.hwnd != 0 && !self.attached {
+        } else if self.hwnd != 0 && !self.attached && !self.disabled {
             self.machine = Machine::default();
             self.attach(now_ms());
         } else if self.attached {
             rf_win::glass::set_options(self.hwnd, self.engine_options());
+        }
+    }
+
+    /// Marks the island disabled (hidden by `dock_hide_left` / `dock_hide_right`): detaches the glass engine while hidden and re-attaches
+    /// when shown again.
+    pub fn set_disabled(&mut self, disabled: bool) {
+        if disabled == self.disabled {
+            return;
+        }
+        self.disabled = disabled;
+        if disabled {
+            self.release();
+        } else if self.hwnd != 0 && !self.attached && !self.plain {
+            self.machine = Machine::default();
+            self.attach(now_ms());
         }
     }
 
@@ -225,7 +243,7 @@ impl IslandGlass {
     }
 
     pub fn settled(&self) -> bool {
-        self.opacity_zero || self.machine.settled()
+        self.disabled || self.opacity_zero || self.machine.settled()
     }
 
     /// The colours the island paints with at `now_ms`: the system's while the glass is not running, otherwise those that suit what
@@ -263,8 +281,8 @@ impl IslandGlass {
             }
             return changed;
         }
-        // a glass that is put away or merged measures nothing (it has no area): the tone stays as it was until the glass is back
-        if self.hidden || self.merged {
+        // a glass that is put away, disabled, or merged measures nothing (it has no area): the tone stays as it was until the glass is back
+        if self.hidden || self.disabled || self.merged {
             return false;
         }
         if self.opacity_zero {
@@ -305,8 +323,8 @@ impl IslandGlass {
     }
 
     fn attach(&mut self, now_ms: u64) {
-        // the solid background has no glass: the engine is not even told about the window (see `set_plain`)
-        if self.plain {
+        // the solid background or a disabled side island has no glass: the engine is not even told about the window
+        if self.plain || self.disabled {
             return;
         }
         // HyperGlass draws itself via DirectComposition + Desktop Duplication on Windows 10 rather than Windows 11's
@@ -360,6 +378,9 @@ impl IslandGlass {
 
     /// One look at the engine. True when the island's picture has to change (its fill appeared or went).
     pub fn tick(&mut self, now_ms: u64) -> bool {
+        if self.disabled {
+            return false;
+        }
         let before = self.machine.fallback();
         let engine = if self.attached { rf_win::glass::state(self.hwnd) } else { GlassState::Off };
         // a window we never managed to attach is "off" for the machine, but that is a failure it already knows

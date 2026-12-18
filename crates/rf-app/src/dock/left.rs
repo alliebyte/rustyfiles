@@ -183,8 +183,18 @@ impl LeftIsland {
         }));
     }
 
+    /// Cancels an active launcher drag when the left island is hidden (`dock_hide_left`).
+    pub fn cancel_carry(&mut self, cx: &mut Context<Self>) {
+        self.end_carry(false, cx);
+        self.carry_watch = None;
+    }
+
     /// One look at the pointer while a launcher is pressed or in the hand. False: it is over.
     fn carry_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        if !super::host::island_visible(Kind::Left, cx) {
+            self.end_carry(false, cx);
+            return false;
+        }
         let Some(c) = self.carry.as_mut() else { return false };
         let at = rf_win::dock::panel::cursor();
         if rf_win::dock::dragkeys::escape_down() {

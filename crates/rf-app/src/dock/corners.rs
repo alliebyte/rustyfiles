@@ -53,21 +53,23 @@ pub(super) fn refresh(cx: &mut App) {
         return;
     }
     let want = host::corner_monitors(cx);
+    let (show_left, show_right) = host::corner_sides(cx);
     // (window work from the message loop, not from inside this update)
     host::on_message_loop(cx, move || {
         if ON.load(Ordering::Relaxed) {
-            rf_win::dock::corners::sync(&want);
+            rf_win::dock::corners::sync_sides(&want, show_left, show_right);
         }
     });
 }
 
 fn act(mon: MonId, corner: Corner, cx: &mut App) {
     match corner {
-        Corner::Start => {
+        Corner::Start if host::island_visible(host::Kind::Left, cx) => {
             host::bring_up(mon, cx);
             super::left::press_start(mon, cx);
         }
-        Corner::Desktop => crate::shell::keylayer::toggle_show_desktop(),
+        Corner::Desktop if host::island_visible(host::Kind::Right, cx) => crate::shell::keylayer::toggle_show_desktop(),
+        _ => {}
     }
 }
 

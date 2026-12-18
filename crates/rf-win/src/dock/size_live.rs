@@ -103,13 +103,20 @@ const RIGHT_BASE: f32 = 280.0;
 ///
 /// At 1366 px this is %142, so none of the four sizes the setting had before is touched there; at 1920 px and wider nothing is cut.
 pub fn fit_to_width(permille: u16, work_width_logical: f32) -> u16 {
+    fit_to_width_with_sides(permille, work_width_logical, true, true)
+}
+
+/// [`fit_to_width`] taking into account which side islands are visible (`dock_hide_left` / `dock_hide_right`): when both side
+/// islands are hidden, there are no side islands to collide so the dock size is not capped by them.
+pub fn fit_to_width_with_sides(permille: u16, work_width_logical: f32, show_left: bool, show_right: bool) -> u16 {
     use crate::dock::{layout, tray_strip};
     let permille = clamp(permille);
-    if !work_width_logical.is_finite() || work_width_logical <= 0.0 {
+    if (!show_left && !show_right) || !work_width_logical.is_finite() || work_width_logical <= 0.0 {
         return permille;
     }
-    let right = RIGHT_BASE + tray_strip::strip_limit(work_width_logical) + 2.0 * tray_strip::SEP_GAP + tray_strip::SEP_W;
-    let needed = WIDEST_LEFT + right + 2.0 * layout::MARGIN_SIDE + layout::MIN_GAP;
+    let left = if show_left { WIDEST_LEFT } else { 0.0 };
+    let right = if show_right { RIGHT_BASE + tray_strip::strip_limit(work_width_logical) + 2.0 * tray_strip::SEP_GAP + tray_strip::SEP_W } else { 0.0 };
+    let needed = left + right + 2.0 * layout::MARGIN_SIDE + layout::MIN_GAP;
     // (rounded down, then the layout's own pixel rounding has a pixel or two of play: a little under is what keeps the test exact)
     let room = (f64::from(work_width_logical) / f64::from(needed) * 1000.0 - 1.0).floor();
     permille.min(room.clamp(f64::from(MIN), f64::from(MAX)) as u16)
@@ -462,6 +469,17 @@ mod tests {
         assert_eq!(factor(850), 0.85);
         assert_eq!(factor(500), 0.5);
         assert_eq!(factor(1250), 1.25);
+    }
+
+    #[test]
+    fn hidden_side_islands_do_not_cap_dock_size_on_narrow_screens() {
+        // On a 1366 px screen with both sides visible, 150% is capped to avoid side-island overlap.
+        assert!(fit_to_width_with_sides(1500, 1366.0, true, true) < 1500);
+        // With both sides hidden, the full 150% is allowed.
+        assert_eq!(fit_to_width_with_sides(1500, 1366.0, false, false), 1500);
+        // With only one side visible, 150% fits on 1366 px too.
+        assert_eq!(fit_to_width_with_sides(1500, 1366.0, true, false), 1500);
+        assert_eq!(fit_to_width_with_sides(1500, 1366.0, false, true), 1500);
     }
 
     #[test]

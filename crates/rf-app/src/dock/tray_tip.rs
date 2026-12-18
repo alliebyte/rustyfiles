@@ -348,7 +348,7 @@ fn look_once(generation: u64, icon: Rect, cx: &mut App) -> bool {
     if !h.shown || h.generation != generation {
         return false;
     }
-    if host::is_fullscreen(cx) {
+    if host::is_fullscreen(cx) || !host::island_visible(host::Kind::Right, cx) {
         dismiss(cx);
         return false;
     }

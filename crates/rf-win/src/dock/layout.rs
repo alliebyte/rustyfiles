@@ -200,8 +200,9 @@ fn islands_sized_cross(work: Rect, scale: f32, side_scale: f32, widths: Widths, 
     let left = Rect::from_xywh(work.left + side, bottom - sh, lw, sh);
     let right = Rect::from_xywh(work.right - side - rw, bottom - sh, rw, sh);
 
-    let room_l = left.right + gap;
-    let room_r = right.left - gap;
+    // When a side island is hidden (width 0), the middle island has no neighbour on that side and does not reserve a neighbour gap.
+    let room_l = if lw > 0 { left.right + gap } else { work.left + side };
+    let room_r = if rw > 0 { right.left - gap } else { work.right - side };
     let room = (room_r - room_l).max(0);
     let w = mw.min(room);
     let centred = work.left + (work.width() - w) / 2;
@@ -213,8 +214,9 @@ fn islands_sized_cross(work: Rect, scale: f32, side_scale: f32, widths: Widths, 
     // space between them that the user chose, never less than the least gap. The default (`LEFT_CENTRE_SPACE`) keeps the room the
     // glass widens into while the icons grow (as the apps on the left do); a smaller space leaves the icons less of it, because
     // `growth_room` takes the smaller side. As far as the screen allows: on a screen too narrow to centre the group the left island
-    // stays at its usual margin and the apps give way as they always do.
-    let (left, x) = if let Some(space) = left_centred.filter(|_| !apps_left) {
+    // stays at its usual margin and the apps give way as they always do. Skip when the left island is hidden (`lw == 0`) so the
+    // middle island stays centred on its own.
+    let (left, x) = if let Some(space) = left_centred.filter(|_| !apps_left && lw > 0) {
         let extra = px((space - MIN_GAP).max(0.0), scale).min((room_r - room_l - w).max(0));
         let group = lw + gap + extra + w;
         let start = (work.left + (work.width() - group) / 2).clamp(left.left, (room_r - group).max(left.left));
@@ -339,7 +341,16 @@ pub fn placements_on_edge(islands: &Islands, monitor: Rect, scale: f32, shadow: 
 pub fn growth_room(islands: &Islands, scale: f32) -> i32 {
     let reserve = px(MIDDLE_RESERVE, scale);
     let gap = px(MIN_GAP, scale);
-    let (to_left, to_right) = (islands.middle.left - (islands.left.right + gap), (islands.right.left - gap) - islands.middle.right);
+    let to_left = if islands.left.width() > 0 {
+        islands.middle.left - (islands.left.right + gap)
+    } else {
+        islands.middle.left - islands.left.left
+    };
+    let to_right = if islands.right.width() > 0 {
+        (islands.right.left - gap) - islands.middle.right
+    } else {
+        islands.right.right - islands.middle.right
+    };
     reserve.min(to_left).min(to_right).max(0)
 }
 
@@ -457,6 +468,50 @@ mod tests {
         let closest = place(0.0);
         assert_eq!(closest.middle.left - closest.left.right, px(MIN_GAP, 1.25));
         assert_eq!(growth_room(&closest, 1.25), 0);
+    }
+
+    #[test]
+    fn hidden_side_islands_leave_full_room_and_keep_middle_centred() {
+        let work = Rect::from_xywh(0, 0, 1920, 1080);
+        let side = px(MARGIN_SIDE, 1.0);
+        let reserve = px(MIDDLE_RESERVE, 1.0);
+
+        // Left hidden, right visible: left_centred does not shift middle off-centre
+        let w_no_left = Widths { left: 0.0, middle: 600.0, right: 280.0 };
+        let centred = islands_sized_on_edge(work, 1.0, 1.0, w_no_left, false, DockEdge::Bottom, false, Some(LEFT_CENTRE_SPACE));
+        assert_eq!(centred.left.width(), 0);
+        assert_eq!(centred.middle.left, (1920 - 600) / 2);
+        assert_eq!(growth_room(&centred, 1.0), reserve);
+
+        // Left hidden with apps_left: apps start at work.left + side + reserve (no extra MIN_GAP after a hidden island)
+        let apps_left = islands_sized_on_edge(work, 1.0, 1.0, w_no_left, false, DockEdge::Bottom, true, None);
+        assert_eq!(apps_left.middle.left, side + reserve);
+        assert_eq!(growth_room(&apps_left, 1.0), reserve);
+
+        // Both sides hidden on a narrow work area: middle claims full work.width() - 2 * side without phantom MIN_GAPs
+        let narrow = Rect::from_xywh(0, 0, 640, 1080);
+        let w_middle_only = Widths { left: 0.0, middle: 800.0, right: 0.0 };
+        let only_mid = islands_sized_on_edge(narrow, 1.0, 1.0, w_middle_only, false, DockEdge::Bottom, false, None);
+        assert_eq!(only_mid.middle.left, side);
+        assert_eq!(only_mid.middle.right, 640 - side);
+        assert_eq!(growth_room(&only_mid, 1.0), 0);
+
+        // Right edge with both sides hidden: middle is centred vertically with no phantom gaps
+        let right_only_mid = islands_sized_on_edge(work, 1.0, 1.0, Widths { left: 0.0, middle: 500.0, right: 0.0 }, false, DockEdge::Right, false, None);
+        assert_eq!(right_only_mid.left.height(), 0);
+        assert_eq!(right_only_mid.right.height(), 0);
+        assert_eq!(right_only_mid.middle.top, (1080 - 500) / 2);
+        assert_eq!(growth_room_on_edge(&right_only_mid, 1.0, DockEdge::Right), reserve);
+
+        // Right edge with one hidden island and unequal scales (scale 1.25, side_scale 1.0)
+        let tall_work = Rect::from_xywh(0, 0, 1920, 1440);
+        let right_no_left = islands_sized_on_edge(tall_work, 1.25, 1.0, Widths { left: 0.0, middle: 500.0, right: 200.0 }, false, DockEdge::Right, false, None);
+        assert_eq!(right_no_left.left.height(), 0);
+        assert_eq!(right_no_left.right.height(), px(200.0, 1.0));
+        assert_eq!(right_no_left.middle.height(), px(500.0, 1.25));
+        assert_eq!(right_no_left.middle.top, (1440 - px(500.0, 1.25)) / 2);
+        assert!(right_no_left.middle.bottom + px(MIN_GAP, 1.25) <= right_no_left.right.top);
+        assert_eq!(growth_room_on_edge(&right_no_left, 1.25, DockEdge::Right), px(MIDDLE_RESERVE, 1.25));
     }
 
     #[test]

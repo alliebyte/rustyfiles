@@ -577,15 +577,60 @@ thread_local! {
     static SENT: RefCell<RectMemo> = RefCell::new(RectMemo::default());
 }
 
+/// Clears published icon and fallback coordinates when the right island is hidden so `Shell_NotifyIconGetRect` never receives a
+/// zero-width invisible rectangle.
+fn clear_rects() {
+    if SENT.with(|s| s.borrow_mut().fallback_changed(None)) {
+        tray_source::report_fallback_rect(None);
+    }
+    if SENT.with(|s| s.borrow_mut().changed(&[])) {
+        tray_source::report_icon_rects(&[]);
+    }
+}
+
+/// Called by the host when the right island is hidden or shown (`dock_hide_right`): hiding clears published coordinates, dismisses any
+/// tooltip, ends tray keyboard focus, and clears hover state; showing republishes the coordinates from the updated layout.
+pub fn right_visibility_changed(visible: bool, cx: &mut App) {
+    if !visible {
+        clear_rects();
+        super::tray_tip::dismiss(cx);
+        end_press(cx);
+        leave_keyboard(GiveBack::No, cx);
+        if let Some(old) = cx.try_global::<TrayState>().and_then(|s| s.hover) {
+            tell_hover(old, ClickKind::HoverOut, cx);
+        }
+        if cx.has_global::<TrayState>() {
+            let right = cx.update_global::<TrayState, _>(|s, _| {
+                s.hover = None;
+                s.right.upgrade()
+            });
+            if let Some(right) = right {
+                right.update(cx, |_, cx| cx.notify());
+            }
+        }
+    } else {
+        report_rects(cx);
+    }
+}
+
 /// Tells the tray host where the icons are: the cells of the strip, and for an icon in the overflow its cell while the panel is open and
 /// the chevron otherwise. Cheap and safe to call from a render (reads only).
 pub fn report_rects(cx: &App) {
+    if !host::island_visible(Kind::Right, cx) {
+        clear_rects();
+        return;
+    }
     let Some(st) = cx.try_global::<TrayState>() else { return };
     let Some(snap) = &st.snap else { return };
     let Some((glass, unit)) = glass_and_unit(cx) else { return };
     let edge = host::dock_edge(cx);
     let axes = |r| rf_win::dock::layout::edge_axes(r, edge);
     let glass = axes(glass);
+    // Defer publishing while the right island still has its hidden zero-area geometry (before `request_layout` places it), checking
+    // both axes so a simultaneous Bottom <-> Right edge change cannot mistake the non-zero cross axis for a visible length.
+    if glass.width() <= 0 || glass.height() <= 0 {
+        return;
+    }
     let mut rects: Vec<(IconKey, Rect)> = Vec::with_capacity(snap.icons.len());
     for (j, &i) in st.lay.visible.iter().enumerate() {
         rects.push((snap.icons[i].key, axes(ts::cell_rect(glass, unit, j))));
@@ -857,6 +902,9 @@ pub fn island_glass(cx: &App) -> Option<std::rc::Rc<RefCell<super::backdrop::Isl
 /// The pointer entered (`on`) or left a source. The program that owns the icon is told as well so it can show and hide
 /// its own hover list. The chevron owns no program and is told to nobody.
 pub fn hover(src: Source, on: bool, cx: &mut App) {
+    if on && !host::island_visible(Kind::Right, cx) {
+        return;
+    }
     let Some(st) = cx.try_global::<TrayState>() else { return };
     // (read now: the state is changed below)
     let (current, pressed) = (st.hover, st.press.is_some());
@@ -887,6 +935,9 @@ pub fn hover(src: Source, on: bool, cx: &mut App) {
 
 /// The pointer moved inside a source. Only the source the pointer stands on is told and never while a button is held.
 pub fn hover_move(src: Source, cx: &mut App) {
+    if !host::island_visible(Kind::Right, cx) {
+        return;
+    }
     let Some(st) = cx.try_global::<TrayState>() else { return };
     if st.hover == Some(src) && st.press.is_none() {
         tell_hover(src, ClickKind::HoverMove, cx);
@@ -921,6 +972,9 @@ fn tip_anchor(src: Source, cx: &App) -> Option<super::tray_tip::Anchor> {
 
 /// A button went down on a source.
 pub fn press(src: Source, button: PointerButton, count: usize, cx: &mut App) {
+    if !host::island_visible(Kind::Right, cx) {
+        return;
+    }
     let Some(at) = geo::cursor() else { return };
     let Some(st) = cx.try_global::<TrayState>() else { return };
     // (a second button pressed while one is held is ignored; every way out of `poll_once` that ends a press clears it)
@@ -949,6 +1003,10 @@ pub fn press(src: Source, button: PointerButton, count: usize, cx: &mut App) {
 
 /// One look at the held button. False when the press is over.
 fn poll_once(cx: &mut App) -> bool {
+    if !host::island_visible(Kind::Right, cx) {
+        end_press(cx);
+        return false;
+    }
     let Some(st) = cx.try_global::<TrayState>() else { return false };
     let Some(mut ps) = st.press.clone() else { return false };
     let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
@@ -1010,6 +1068,9 @@ fn poll_once(cx: &mut App) -> bool {
 
 /// The press is over: nothing is held, dragged or blocking the tips.
 fn end_press(cx: &mut App) {
+    if !cx.has_global::<TrayState>() {
+        return;
+    }
     cx.update_global::<TrayState, _>(|s, _| {
         s.press = None;
         s.drag = None;
@@ -1121,7 +1182,7 @@ fn save_order(cx: &mut App) {
 /// icons, a full-screen program in front, the keyboard is in the strip already). Nothing calls this by itself.
 pub fn focus_strip(cx: &mut App) -> bool {
     let Some(st) = cx.try_global::<TrayState>() else { return false };
-    if (st.lay.visible.is_empty() && !st.lay.chevron) || st.kb.is_some() || host::is_fullscreen(cx) {
+    if (st.lay.visible.is_empty() && !st.lay.chevron) || st.kb.is_some() || host::is_fullscreen(cx) || !host::island_visible(Kind::Right, cx) {
         return false;
     }
     let Some((handle, hwnd)) = host::home_island_window(Kind::Right, cx) else { return false };
@@ -1569,6 +1630,15 @@ mod tests {
         assert!(!m.changed(&rects), "nothing moved: nothing is sent");
         m.forget();
         assert!(m.changed(&rects), "the host came back: it is told again, though nothing moved");
+        // hiding the right island clears published icon rects and fallback rect; showing it again republishes them
+        let chevron = super::Rect::from_xywh(1600, 1000, 24, 24);
+        assert!(m.fallback_changed(Some(chevron)));
+        assert!(m.fallback_changed(None), "hiding clears the fallback rect");
+        assert!(!m.fallback_changed(None), "already cleared");
+        assert!(m.changed(&[]), "hiding clears the icon rects");
+        assert!(!m.changed(&[]), "already empty");
+        assert!(m.fallback_changed(Some(chevron)), "showing republishes the fallback rect");
+        assert!(m.changed(&rects), "showing republishes the icon rects");
     }
 
     #[test]

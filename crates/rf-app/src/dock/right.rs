@@ -347,10 +347,17 @@ impl RightIsland {
         rf_win::dock::layout::Rect::from_xywh(first + i as i32 * step, glass.top + (glass.height() - button) / 2, button, button).contains(cursor.0, cursor.1)
     }
 
+    /// Cancels an active status-button press/drag when the right island is hidden (`dock_hide_right`).
+    pub fn cancel_status_press(&mut self, cx: &mut Context<Self>) {
+        if self.status_press.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// The left button went down on one of the island's own buttons: the pointer is looked at until it is up again.
     fn status_down(&mut self, which: Status, count: usize, cx: &mut Context<Self>) {
-        // (a second button pressed while one is held is ignored)
-        if self.status_press.is_some() {
+        // (a second button pressed while one is held is ignored, as is input while the right island is hidden)
+        if !super::host::island_visible(Kind::Right, cx) || self.status_press.is_some() {
             return;
         }
         let Some(at) = geo::cursor() else { return };
@@ -369,6 +376,12 @@ impl RightIsland {
     /// One look at the held button. False when the press is over: a drag that ended on the island wrote the new order, a press that
     /// never became a drag and ended on its button was that button's click.
     fn status_poll(&mut self, cx: &mut Context<Self>) -> bool {
+        if !super::host::island_visible(Kind::Right, cx) {
+            if self.status_press.take().is_some() {
+                cx.notify();
+            }
+            return false;
+        }
         let Some(mut sp) = self.status_press.take() else { return false };
         let cursor = geo::cursor().unwrap_or(sp.press.at);
         let scale = super::host::home_work(cx).map_or(1.0, |(s, _)| s);
